@@ -110,7 +110,7 @@ export async function showDialog(
       parameters,
       values,
       buttons: [
-        { name: "cancel", shortText: " " },
+        // { name: "cancel", shortText: " " },
         {
           name: "reset",
           icon: `${base}icons/reset.svg`,
