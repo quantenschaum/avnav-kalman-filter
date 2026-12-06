@@ -439,7 +439,7 @@ class Plugin:
                 error = hdop * self.config[POS_ERROR]
                 log("[yellow]pos", x, y, error)
                 boat.measure_position(x, y, error)
-                updated.append("POS")
+                updated += POS
 
             if mode > Mode.OFF:
                 cerr, serr = self.config[CRS_ERROR], self.config[SPD_ERROR]
@@ -447,12 +447,12 @@ class Plugin:
                     hdt, stw = [values1[k].value for k in H_W]
                     log("[yellow]hdt/stw", hdt, stw)
                     boat.measure_velocity(hdt, stw, cerr, serr)
-                    updated.append("H/W")
+                    updated += H_W + ["CTW"]
                 if boat.n == 4 and all(k in values1 for k in C_S):
                     cog, sog = [values1[k].value for k in C_S]
                     log("[yellow]cog/sog", cog, sog)
                     boat.measure_velocity(cog, sog, cerr, serr, reset=True)
-                    updated.append("C/S")
+                    updated += C_S
 
                 BRG = ["BLON", "BLAT", "BRG"]
                 if all(k in values1 for k in BRG):
@@ -511,7 +511,8 @@ class Plugin:
                 u = values1[value_key].value if value_key in values1 else nan
                 u *= KN if k in ["SOG", "STW", "DFT"] else 1
                 s = values1[value_key].source if value_key in values1 else ""
-                log(f"{k:>6}  {w:>7}  {u:7.3f} {s}")
+                c, x = ("[yellow]", "[/]") if k in updated else ("", "")
+                log(f"{c}{k:>6}  {w:>7}{x}  {u:7.3f} {s}")
                 self.writeValue(v, PATH_PREFIX + k)
 
             # if mode > Mode.GPS:
