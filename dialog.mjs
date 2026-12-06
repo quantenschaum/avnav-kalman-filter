@@ -130,10 +130,10 @@ export async function showDialog(
           },
         },
         {
-          name: "gps_off",
-          icon: `${base}icons/off.svg`,
-          shortText: "GPS off",
-          toggle: !usegps,
+          name: "gps",
+          icon: `${base}icons/gps.svg`,
+          shortText: "GPS",
+          toggle: usegps,
           onClick: () => fetch(`${modeUrl}?gps=${!usegps}`),
         },
         {

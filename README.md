@@ -51,11 +51,11 @@ The displayed current (**SET/DFT**) is inferred from the difference between grou
 
 ### NMEA output and diagnostics
 
-Normally, keep the NMEA output priority below that of your real GPS source so the estimate does not take precedence. To override GPS with the filter’s dead-reckoning output, set the plugin priority higher than the GPS source’s priority, then press **GPS off** to withhold GPS position and ground course/speed from the filter to force the filter to provide the position to AvNav.
+Normally, keep the NMEA output priority below that of your real GPS source so the estimate does not take precedence. To override GPS with the filter’s dead-reckoning output, set the plugin priority higher than the GPS source’s priority, then turn off the **GPS** button to withhold GPS position and ground course/speed from the filter and force the filter to provide the position to AvNav.
 
 - In dead-reckoning mode, the filter outputs an RMC sentence, including in the **4D-model**.
 - In the **6D-model**, it also outputs a VDR sentence for estimated current.
-- **GPS off** withholds GPS position and ground course/speed from the filter.
+- The **GPS** button is active when GPS position and ground course/speed are enabled as filter inputs. Turn it off to withhold those inputs.
 - The plugin's **NMEA** status includes the model and mode, recent GPS fix metadata (fix type/quality, satellites, HDOP), input data, updated measurements and emitted sentence types.
 - For backend diagnostic logging, set the plugin process environment variable `DEV=1`; output is suppressed by default.
 
@@ -72,7 +72,7 @@ The **KF** button icon indicates the filter's current mode, and the **KF** dialo
 - ![DR mode icon](icons/dr.svg) **DR**: Dead reckoning with the 6D model. Chart observations update the estimate by default.
 - ![DRM mode icon](icons/drm.svg) **DRM**: Dead reckoning in manual mode with the 4D model. The dialog allows manual course and speed entry (C/S).
 
-**GPS off** simulates GPS loss by withholding GPS position and ground course/speed from the filter. Log and compass input, if selected, continues to be used.
+The **GPS** button is active when GPS position and ground course/speed are enabled as filter inputs. Turn it off to simulate GPS loss by withholding those inputs; log and compass input, if selected, continues to be used.
 
 ### Enter chart observations
 
