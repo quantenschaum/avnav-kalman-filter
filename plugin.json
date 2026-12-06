@@ -1,0 +1,4 @@
+{
+  "version": "dev",
+  "description": "Kalman filter based dead reckoning"
+}

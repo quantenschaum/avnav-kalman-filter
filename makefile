@@ -1,14 +1,17 @@
 SHELL=/bin/bash
+VERSION=$(shell grep version pyproject.toml | cut -d' ' -f3)
 
 kalman-filter.zip: kalman-filter
 	rm -f $@
 	zip -r $@ $<
 
 kalman-filter: pyproject.toml $(wildcard plugin.* *.py *.*js *.css *.json *.svg *.md icons/*)
+	rm -rf $@
 	mkdir -p $@
 	cp -rv * $@ || true
-	rm -rf $@/__*
-	sed -i 's/^__version__.*/__version__ = $(shell grep version $< | cut -d' ' -f3)/' $@/plugin.py
+	rm -rf $@/__* $@/*/__*
+	sed -i "s/^__version__.*/__version__ = \"$(VERSION)\"/" $@/plugin.py
+	sed -i "s/\(.*\"version\":\).*\"/\1 \"$(VERSION)\"/" $@/plugin.json
 
 check: check-js check-py
 
@@ -28,7 +31,7 @@ test: test-py test-js
 test-py:
 	python3 -m coverage run --source=kalman -m unittest discover -s test -p 'test_*.py'
 	python3 -m coverage report -m
-	python3 -m coverage html
+	# python3 -m coverage html
 
 test-js:
 	node --experimental-test-coverage --test test/test_*.mjs
