@@ -7,8 +7,9 @@ from math import isfinite, nan
 from time import monotonic, sleep
 from typing import NamedTuple
 
-sys.path.insert(0, os.path.dirname(__file__))
+__version__ = "dev"
 
+sys.path.insert(0, os.path.dirname(__file__))
 
 try:
     from rich import print
@@ -29,7 +30,6 @@ try:
 except ImportError:
     pass
 
-__version__ = "dev"
 SOURCE = "kalman"
 PATH_PREFIX = f"gps.{SOURCE}."
 INTERVAL = "interval"
