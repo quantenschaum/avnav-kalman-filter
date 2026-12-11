@@ -1,11 +1,15 @@
+import json
 import os
 import sys
 import traceback
 from datetime import UTC, datetime
 from enum import IntEnum
 from math import isfinite, nan
+from pathlib import Path
 from time import monotonic, sleep
 from typing import NamedTuple
+
+from numpy import array
 
 __version__ = "dev"
 
@@ -46,6 +50,7 @@ CRS_ERROR = "crs_error"
 POS_ERROR = "pos_error"
 BRG_ERROR = "brg_error"
 RNG_ERROR = "rng_error"
+RESUME = "resume"
 CONFIG = [
     {
         "name": INTERVAL,
@@ -53,6 +58,12 @@ CONFIG = [
         "type": "FLOAT",
         "default": 1,
         "rangeOrList": [0.1, 20.0],
+    },
+    {
+        "name": RESUME,
+        "description": "store state and resume after restart of avnav",
+        "type": "BOOLEAN",
+        "default": True,
     },
     {
         "name": USE_LOG,
@@ -208,6 +219,7 @@ class Plugin:
         self.api.registerRequestHandler(self.handleApiRequest)
         self.saveAllConfig()
         self.use_gps = True
+        self.reset = False
         log(self.api.getBaseUrl())
 
     def handleApiRequest(self, url, handler, args):
@@ -232,16 +244,12 @@ class Plugin:
     def stop(self):
         log("[red]STOP")
 
-    def monotonic(self):
-        return self.config[SPEEDUP] * monotonic()
-
-    def utcnow(self):
+    def time(self):
         now = datetime.now(UTC)
         if self.config[SPEEDUP] > 1:
-            t0 = self.start.timestamp()
-            t1 = t0 + (now.timestamp() - t0) * self.config[SPEEDUP]
-            return datetime.fromtimestamp(t1, UTC)
-        return now
+            t0 = self.start
+            return t0 + (now.timestamp() - t0) * self.config[SPEEDUP]
+        return now.timestamp()
 
     def getConfigValue(self, name):
         defaults = self.pluginInfo()["config"]
@@ -290,6 +298,7 @@ class Plugin:
             return self.api.addData(path, value, source=SOURCE)
 
     def rmc(self, time, lon, lat, cog, sog):
+        time = datetime.fromtimestamp(time, UTC)
         hhmmss = time.strftime("%H%M%S.%f")[:9]
         ddmmyy = time.strftime("%d%m%y")
         lat_abs = abs(lat)
@@ -307,6 +316,38 @@ class Plugin:
     def vdr(self, set, dft):
         "set/drift NMEA sentence"
         return f"${self.config[TALKER_ID]}VDR,{set:.2f},T,,,{dft:.3f},N"
+
+    @property
+    def statefile(self):
+        return Path(self.api.getDataDir()) / "user" / "viewer" / "kalman_state.json"
+
+    def save_state(self):
+        if not self.config[RESUME]:
+            return
+        state = {
+            "t": self.boat.t,
+            "x": self.boat.x.tolist(),
+            "P": self.boat.P.tolist(),
+            "gps": self.use_gps,
+            "offset": self.offset,
+        }
+        log("save", state)
+        self.statefile.write_text(json.dumps(state, indent=2))
+
+    def resume(self):
+        if not self.config[RESUME]:
+            return
+        try:
+            state = json.loads(self.statefile.read_text())
+            log("resume", state)
+            self.use_gps = state["gps"]
+            if state["t"]:
+                self.boat.t = state["t"]
+                self.boat.x = array(state["x"])
+                self.boat.P = array(state["P"])
+                self.offset = state["offset"]
+        except Exception as x:  # noqa: BLE001
+            self.api.error(f"{x}")
 
     def run(self):
         sleep(1)
@@ -332,22 +373,32 @@ class Plugin:
         qv = self.config[NOISE_V] / 1000
         qw = self.config[NOISE_W] / 1000 if self.config[USE_LOG] else 0
         self.boat = boat = kalman.Boat(qv, qw)  # the actual kalman filter
-        self.start = datetime.now(UTC)
-        values0 = {}  # last values
         # scale and offset for cartesian tanget plane coordinates, boat starts at [0,0] meters
-        b0, x0, y0, scale = 0, 0, 0, 1
+        self.offset = {"xy": [0, 0], "s": 1}
 
-        self.input = {}
+        if self.reset:
+            self.save_state()
+        else:
+            self.resume()
+        saved = 0
+
+        self.start = datetime.now(UTC).timestamp()
+        self.input = None
         self.reset = False
+        values0 = {}  # last values
 
         def toGrid(lon, lat):
             "lon/lat --> cartesian meters"
             x, y = kalman.to_webmercator(lon, lat)
-            return (x - x0) / scale, (y - y0) / scale
+            s = self.offset["s"]
+            x0, y0 = self.offset["xy"]
+            return (x - x0) / s, (y - y0) / s
 
         def toLL(x, y):
             "cartesian meters --> lon/lat"
-            return kalman.to_lonlat(scale * x + x0, scale * y + y0)
+            s = self.offset["s"]
+            x0, y0 = self.offset["xy"]
+            return kalman.to_lonlat(s * x + x0, s * y + y0)
 
         while not self.api.shouldStopMainThread():
             if self.config_changed or self.reset:
@@ -363,7 +414,7 @@ class Plugin:
                     continue  # skip invalid
                 if v0 and v0.timestamp >= v1.timestamp:
                     continue  # must be a new value with different timestamp
-                age = monotonic() - v1.timestamp
+                age = t1 - v1.timestamp
                 if 0 <= age < 2 * self.config[INTERVAL]:  # must be recent
                     values1[k] = v1
                     # log(k, v1.value, v1.source, age)
@@ -384,7 +435,7 @@ class Plugin:
                     values1.pop(k, None)
 
             # avaliable input data = data received within last n seconds
-            input = [k for k, v in values0.items() if monotonic() - v.timestamp < 15]
+            input = [k for k, v in values0.items() if t1 - v.timestamp < 15]
             self.mode = mode = (  # mode based on avaliable input data
                 Mode.OFF
                 if not boat.t
@@ -412,7 +463,7 @@ class Plugin:
                 # values1.update(self.input)  # merge
 
             if mode > Mode.OFF:
-                dt = max(0, self.monotonic() - b0 - boat.t)
+                dt = max(0, self.time() - boat.t)
                 boat.predict(dt)
                 log("[green]predict dt", dt, "t", boat.t)
 
@@ -421,15 +472,17 @@ class Plugin:
                 lon, lat = [values1[k].value for k in POS]
                 self.fix = None
                 s = 1 / kalman.scale_factor(lat)
-                if abs(scale - s) > 1e-3:
-                    scale = s  # update scale and offset
-                    x0, y0 = kalman.to_webmercator(lon, lat)
-                    b0 = self.monotonic()
-                    boat.t = 0
+                if abs(self.offset["s"] - s) > 1e-3:
+                    self.offset["s"] = float(s)  # update scale and offset
+                    self.offset["xy"] = list(
+                        map(float, kalman.to_webmercator(lon, lat))
+                    )
                     boat.x[:2] = 0, 0
-                    boat.predict(1)  # initialize (also avoids singluar matrix)
+                    if not boat.t:
+                        boat.t = self.time() - 1
+                        boat.predict(1)  # initialize (also avoids singluar matrix)
                     # mode = Mode.GPS
-                    log("[red]scale", scale, "offset", x0, y0)
+                    log("[red]offset", self.offset)
                 x, y = toGrid(lon, lat)
                 hdop = (
                     gps.get("HDOP", 1)
@@ -523,7 +576,7 @@ class Plugin:
 
             nmea = []
             if mode > Mode.GPS:
-                rmc = self.rmc(self.utcnow(), lon, lat, boat.cog, boat.sog * KN)
+                rmc = self.rmc(boat.t, lon, lat, boat.cog, boat.sog * KN)
                 log(rmc)
                 self.api.addNMEA(
                     rmc,
@@ -545,7 +598,10 @@ class Plugin:
                     )
                     nmea.append("VDR")
 
-            log()
+            if mode > Mode.OFF and t1 - saved > 20:
+                self.save_state()
+                saved = t1
+
             if self.input:
                 self.input = None
             else:
@@ -555,4 +611,5 @@ class Plugin:
                 "NMEA",
                 f"model:{boat.n}D mode:{mode} gps:{slist(f'{k}:{v}' for k, v in gps.items())} input:{slist(input)} updated:{slist(updated)} NMEA:{slist(nmea)}",
             )
+
             sleep(max(0, self.config[INTERVAL] - (monotonic() - t1)))
